@@ -1,0 +1,6 @@
+{
+  "name": "Adma Shamran Branch ERP",
+  "description": "Enterprise branch stock control, expiry, damage, and near-expiry reporting ERP portal for Adma Shamran Trading Co.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
