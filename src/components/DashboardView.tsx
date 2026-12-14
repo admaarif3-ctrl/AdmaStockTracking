@@ -389,15 +389,17 @@ export function DashboardView({
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => onNavigate('entries')}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white/95 dark:bg-slate-800/95 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            View all reports
-            <ArrowRight className="h-3.5 w-3.5" />
-          </button>
-          {isAdmin && (
+          {(isAdmin || session.permissions.viewReports) && (
+            <button
+              type="button"
+              onClick={() => onNavigate('entries')}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white/95 dark:bg-slate-800/95 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              View all reports
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+          )}
+          {(isAdmin || session.permissions.exportExcel) && (
             <button
               type="button"
               onClick={() => onNavigate('exports')}
@@ -417,6 +419,7 @@ export function DashboardView({
         }`}
       >
         {branchCards.map((card) => {
+          const canOpenReports = isAdmin || session.permissions.viewReports;
           const total = isAdmin ? card.summary.cost || 0 : card.summary.totalCtn || 0;
           const expPct =
             total > 0
@@ -435,16 +438,22 @@ export function DashboardView({
           return (
             <div
               key={card.branch}
-              onClick={() => onNavigate('entries', card.branch)}
-              role="button"
-              tabIndex={0}
+              onClick={() => {
+                if (canOpenReports) onNavigate('entries', card.branch);
+              }}
+              role={canOpenReports ? 'button' : undefined}
+              tabIndex={canOpenReports ? 0 : undefined}
               onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
+                if (canOpenReports && (e.key === 'Enter' || e.key === ' ')) {
                   e.preventDefault();
                   onNavigate('entries', card.branch);
                 }
               }}
-              className="group cursor-pointer rounded-lg border border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md overflow-hidden transition-colors hover:border-[#12312b]/50 dark:hover:border-emerald-500/50"
+              className={`group rounded-lg border border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md overflow-hidden transition-colors ${
+                canOpenReports
+                  ? 'cursor-pointer hover:border-[#12312b]/50 dark:hover:border-emerald-500/50'
+                  : ''
+              }`}
             >
               <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-slate-100 dark:border-slate-800 bg-slate-50/75 dark:bg-slate-800/40">
                 <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 group-hover:text-[#12312b] dark:group-hover:text-emerald-300 transition-colors">

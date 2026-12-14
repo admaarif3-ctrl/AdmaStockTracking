@@ -257,14 +257,16 @@ export function SubmittedReportsView({
                               </>
                             )}
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDownloadSingle(r)}
-                            className="inline-flex items-center gap-1 rounded-md bg-emerald-50 dark:bg-emerald-950/60 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 transition-colors"
-                          >
-                            <Download className="h-3 w-3" />
-                            Excel
-                          </button>
+                          {(isAdmin || session.permissions.exportExcel) && (
+                            <button
+                              type="button"
+                              onClick={() => handleDownloadSingle(r)}
+                              className="inline-flex items-center gap-1 rounded-md bg-emerald-50 dark:bg-emerald-950/60 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 transition-colors"
+                            >
+                              <Download className="h-3 w-3" />
+                              Excel
+                            </button>
+                          )}
                           {isAdmin && (
                             <button
                               type="button"
@@ -428,10 +430,17 @@ export function SubmittedReportsView({
                       <td className="py-2.5 px-4 text-right">
                         <button
                           type="button"
-                          onClick={() =>
-                            setRemoveLineTarget({ reportId: activeReport.id, itemId: item.id })
-                          }
-                          className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/50"
+                          onClick={() => {
+                            if (activeReport.items.length <= 1) {
+                              onNotify(
+                                'A report must have at least 1 item. Use Delete Report instead.',
+                                'error'
+                              );
+                              return;
+                            }
+                            setRemoveLineTarget({ reportId: activeReport.id, itemId: item.id });
+                          }}
+                          className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/50 cursor-pointer"
                         >
                           Remove
                         </button>
@@ -478,7 +487,7 @@ export function SubmittedReportsView({
       <ConfirmDialog
         open={deleteTargetId !== null}
         title="Delete Submitted Report"
-        message={`Permanently delete report ${deleteTargetId}? This action removes it from both local storage and cloud sync.`}
+        message={`Permanently delete report ${deleteTargetId} from the database?`}
         confirmLabel="Delete Report"
         tone="danger"
         onCancel={() => setDeleteTargetId(null)}

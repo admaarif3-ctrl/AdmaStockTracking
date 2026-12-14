@@ -1,0 +1,371 @@
+{
+  "entities": {
+    "SystemSuperAdmin": {
+      "title": "SystemSuperAdmin",
+      "description": "Singleton lock document ensuring only one Super Admin account can be claimed.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 120
+        },
+        "claimedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "claimedAt"]
+    },
+    "AdminMarker": {
+      "title": "AdminMarker",
+      "description": "Trusted marker document identifying the single Super Admin UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 120
+        },
+        "username": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 40,
+          "pattern": "^[a-zA-Z0-9._-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "username", "displayName", "createdAt", "updatedAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "User role, branch assignment, active status, and feature permissions (no passwords stored).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "username": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 40,
+          "pattern": "^[a-zA-Z0-9._-]+$"
+        },
+        "authEmail": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 120
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin", "employee"]
+        },
+        "branch": {
+          "type": "string",
+          "enum": ["All branches", "Dammam", "Qaseem", "Tabuk", "Riyadh"]
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "passwordResetRequired": {
+          "type": "boolean"
+        },
+        "permissions": {
+          "type": "object",
+          "description": "Feature permission flags assigned by Super Admin"
+        },
+        "createdBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "username",
+        "authEmail",
+        "displayName",
+        "role",
+        "branch",
+        "active",
+        "passwordResetRequired",
+        "permissions",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DraftItem": {
+      "title": "DraftItem",
+      "description": "Editable branch stock control line item prior to final report submission.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "branch": {
+          "type": "string",
+          "enum": ["Dammam", "Qaseem", "Tabuk", "Riyadh"]
+        },
+        "category": {
+          "type": "string",
+          "enum": ["Expired", "Damaged", "Near Expiry"]
+        },
+        "productCode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "productName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "cost": {
+          "type": "number"
+        },
+        "pack": {
+          "type": "number"
+        },
+        "unit": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "ctn": {
+          "type": "number"
+        },
+        "loose": {
+          "type": "number"
+        },
+        "expiry": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20
+        },
+        "remarks": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "preparedBy": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "createdByUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "branch",
+        "category",
+        "productCode",
+        "productName",
+        "cost",
+        "unit",
+        "ctn",
+        "loose",
+        "expiry",
+        "remarks",
+        "preparedBy",
+        "createdByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SubmittedReport": {
+      "title": "SubmittedReport",
+      "description": "Locked stock control report submitted by a branch.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "branch": {
+          "type": "string",
+          "enum": ["Dammam", "Qaseem", "Tabuk", "Riyadh"]
+        },
+        "preparedBy": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "submittedByUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "submittedAt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "editedAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Submitted"]
+        },
+        "items": {
+          "type": "array",
+          "description": "Bounded list of report line items (max 200 items per report)"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "branch",
+        "preparedBy",
+        "submittedByUid",
+        "submittedAt",
+        "status",
+        "items",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ActivityLog": {
+      "title": "ActivityLog",
+      "description": "Immutable audit log recording employee and admin activities.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "actorUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "actorUsername": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "actorRole": {
+          "type": "string",
+          "enum": ["admin", "employee"]
+        },
+        "branch": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "action": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "target": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "details": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "actorUid",
+        "actorUsername",
+        "actorRole",
+        "branch",
+        "action",
+        "target",
+        "details",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/system/{docId}": {
+      "schema": { "$ref": "#/entities/SystemSuperAdmin" },
+      "description": "Singleton Super Admin claim lock document"
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminMarker" },
+      "description": "Single Super Admin marker document"
+    },
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Role, branch, active status, and permissions per Firebase Auth UID"
+    },
+    "/drafts/{draftId}": {
+      "schema": { "$ref": "#/entities/DraftItem" },
+      "description": "Editable branch draft items"
+    },
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/SubmittedReport" },
+      "description": "Submitted & locked branch stock reports"
+    },
+    "/activityLogs/{logId}": {
+      "schema": { "$ref": "#/entities/ActivityLog" },
+      "description": "Immutable employee and admin activity audit trail"
+    }
+  }
+}

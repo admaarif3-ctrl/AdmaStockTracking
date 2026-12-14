@@ -1,18 +1,44 @@
 export type Branch = 'Dammam' | 'Qaseem' | 'Tabuk' | 'Riyadh';
 
-export type UserRole = 'admin' | 'branch';
+export type UserRole = 'admin' | 'employee';
 
 export type ReportCategory = 'Expired' | 'Damaged' | 'Near Expiry';
 
 export type WallpaperPreset = 'emerald-mesh' | 'obsidian-aurora';
 
-export type PageId = 'dashboard' | 'newentry' | 'entries' | 'products' | 'exports';
+export type PageId =
+  | 'dashboard'
+  | 'newentry'
+  | 'entries'
+  | 'products'
+  | 'exports'
+  | 'employees'
+  | 'activity'
+  | 'settings';
 
-export interface UserSession {
+export interface EmployeePermissions {
+  viewDashboard: boolean;
+  createEntries: boolean;
+  viewReports: boolean;
+  exportExcel: boolean;
+}
+
+export interface UserProfile {
+  uid: string;
   username: string;
+  authEmail: string;
+  displayName: string;
   role: UserRole;
   branch: Branch | 'All branches';
+  active: boolean;
+  passwordResetRequired: boolean;
+  permissions: EmployeePermissions;
+  createdBy: string;
+  createdAt?: string;
+  updatedAt?: string;
 }
+
+export type UserSession = UserProfile;
 
 export interface DraftItem {
   id: string;
@@ -28,7 +54,9 @@ export interface DraftItem {
   expiry: string;
   remarks: string;
   preparedBy: string;
+  createdByUid?: string;
   createdAt: string;
+  updatedAt?: string;
 }
 
 export interface ReportLineItem {
@@ -49,13 +77,23 @@ export interface SubmittedReport {
   id: string;
   branch: Branch;
   preparedBy: string;
+  submittedByUid?: string;
   submittedAt: string;
   editedAt?: string;
   status: string;
   items: ReportLineItem[];
+  createdAt?: string;
+  updatedAt?: string;
 }
 
-export interface ErpDatabase {
-  drafts: Record<string, DraftItem>;
-  reports: Record<string, SubmittedReport>;
+export interface ActivityLogEntry {
+  id: string;
+  actorUid: string;
+  actorUsername: string;
+  actorRole: UserRole;
+  branch: string;
+  action: string;
+  target: string;
+  details: string;
+  createdAt: string;
 }

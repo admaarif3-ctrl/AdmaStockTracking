@@ -1,29 +1,38 @@
 import { useMemo, useState } from 'react';
 import { Download, FileSpreadsheet, Info } from 'lucide-react';
-import { ReportCategory, SubmittedReport } from '../types/erp';
+import { ReportCategory, SubmittedReport, UserSession } from '../types/erp';
 import {
   BRANCHES,
   CATEGORIES,
+  calcCartonEquivalent,
   calcLineCost,
   formatMonthName,
+  formatQty,
   formatSAR,
 } from '../utils/erpStore';
 import { exportReportsToExcel } from '../utils/excelExport';
 
 interface ExcelExportViewProps {
+  session: UserSession;
   reports: SubmittedReport[];
   selectedMonth: string;
   onNotify: (msg: string, tone?: 'success' | 'error') => void;
 }
 
-export function ExcelExportView({ reports, selectedMonth, onNotify }: ExcelExportViewProps) {
+export function ExcelExportView({
+  session,
+  reports,
+  selectedMonth,
+  onNotify,
+}: ExcelExportViewProps) {
+  const isAdmin = session.role === 'admin';
   const [branchFilter, setBranchFilter] = useState<string>('');
   const [categoryFilter, setCategoryFilter] = useState<'' | ReportCategory>('');
   const [exporting, setExporting] = useState(false);
 
   const mergedPreview = useMemo(() => {
     let list = reports;
-    if (branchFilter) list = list.filter((r) => r.branch === branchFilter);
+    if (isAdmin && branchFilter) list = list.filter((r) => r.branch === branchFilter);
     if (categoryFilter) {
       list = list
         .map((r) => ({ ...r, items: r.items.filter((i) => i.category === categoryFilter) }))
@@ -69,14 +78,19 @@ export function ExcelExportView({ reports, selectedMonth, onNotify }: ExcelExpor
       (acc, r) => acc + r.items.reduce((s, i) => s + calcLineCost(i), 0),
       0
     );
+    const totalCtn = consolidatedReports.reduce(
+      (acc, r) => acc + r.items.reduce((s, i) => s + calcCartonEquivalent(i), 0),
+      0
+    );
 
     return {
       sourceCount: list.length,
       consolidatedReports,
       lineCount,
       totalCost,
+      totalCtn,
     };
-  }, [reports, branchFilter, categoryFilter]);
+  }, [reports, isAdmin, branchFilter, categoryFilter]);
 
   const handleDownload = async () => {
     if (!mergedPreview.consolidatedReports.length) {
@@ -86,7 +100,8 @@ export function ExcelExportView({ reports, selectedMonth, onNotify }: ExcelExpor
     setExporting(true);
     const res = await exportReportsToExcel(
       mergedPreview.consolidatedReports,
-      selectedMonth || 'All_months'
+      selectedMonth || 'All_months',
+      { includeCost: isAdmin }
     );
     setExporting(false);
     if (res.success) {
@@ -113,30 +128,32 @@ export function ExcelExportView({ reports, selectedMonth, onNotify }: ExcelExpor
       <div className="flex items-start gap-3 rounded-lg border border-amber-200/80 dark:border-amber-900/50 bg-amber-50/70 dark:bg-amber-950/30 p-4 text-xs leading-relaxed text-amber-900 dark:text-amber-200">
         <Info className="h-4 w-4 shrink-0 mt-0.5" />
         <span>
-          Exports submitted reports for the period selected in the top header. Multiple submissions
-          from the same branch are merged into one sheet per category, plus a multi-branch
-          Consolidated comparison worksheet with embedded Excel formulas.
+          {isAdmin
+            ? 'Exports submitted reports for the period selected in the top header. Multiple submissions from the same branch are merged into one sheet per category, plus a multi-branch Consolidated comparison worksheet with embedded Excel formulas.'
+            : `Exports quantity-only stock control worksheets for ${session.branch} branch for the selected period.`}
         </span>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        <div>
-          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-            Branch Scope
-          </label>
-          <select
-            value={branchFilter}
-            onChange={(e) => setBranchFilter(e.target.value)}
-            className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950/70 px-3 py-2.5 text-sm text-slate-900 dark:text-slate-100 focus:border-[#12312b] dark:focus:border-emerald-500 focus:outline-none"
-          >
-            <option value="">All branches</option>
-            {BRANCHES.map((b) => (
-              <option key={b} value={b}>
-                {b}
-              </option>
-            ))}
-          </select>
-        </div>
+      <div className={`grid grid-cols-1 ${isAdmin ? 'sm:grid-cols-2' : ''} gap-4`}>
+        {isAdmin && (
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+              Branch Scope
+            </label>
+            <select
+              value={branchFilter}
+              onChange={(e) => setBranchFilter(e.target.value)}
+              className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950/70 px-3 py-2.5 text-sm text-slate-900 dark:text-slate-100 focus:border-[#12312b] dark:focus:border-emerald-500 focus:outline-none"
+            >
+              <option value="">All branches</option>
+              {BRANCHES.map((b) => (
+                <option key={b} value={b}>
+                  {b}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
 
         <div>
           <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
@@ -171,9 +188,13 @@ export function ExcelExportView({ reports, selectedMonth, onNotify }: ExcelExpor
           </div>
         </div>
         <div>
-          <span className="text-slate-500 dark:text-slate-400">Export Value</span>
+          <span className="text-slate-500 dark:text-slate-400">
+            {isAdmin ? 'Export Value' : 'Total Stock Qty'}
+          </span>
           <div className="mt-1 font-mono-num text-base font-bold text-[#12312b] dark:text-emerald-300">
-            {formatSAR(mergedPreview.totalCost)} SAR
+            {isAdmin
+              ? `${formatSAR(mergedPreview.totalCost)} SAR`
+              : `${formatQty(mergedPreview.totalCtn)} CTN eq.`}
           </div>
         </div>
       </div>

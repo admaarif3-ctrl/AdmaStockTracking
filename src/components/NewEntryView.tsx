@@ -32,7 +32,7 @@ export function NewEntryView({
   const [category, setCategory] = useState<ReportCategory>('Expired');
   const [expiryDate, setExpiryDate] = useState<string>(todayISO());
   const [preparedBy, setPreparedBy] = useState<string>(
-    session.username[0].toUpperCase() + session.username.slice(1)
+    session.displayName || session.username
   );
   const [searchQuery, setSearchQuery] = useState('');
   const [dropdownOpen, setDropdownOpen] = useState(false);
@@ -114,7 +114,8 @@ export function NewEntryView({
       loose: looseNum,
       expiry: expiryDate,
       remarks: remarks.trim(),
-      preparedBy: preparedBy.trim(),
+      preparedBy: preparedBy.trim() || session.displayName || session.username,
+      createdByUid: session.uid,
       createdAt: new Date().toISOString(),
     };
 

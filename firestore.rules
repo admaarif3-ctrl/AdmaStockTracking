@@ -1,0 +1,393 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default-Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Global Primitives
+    // -------------------------------------------------------------------------
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedBootstrapAdmin() {
+      return isSignedIn() &&
+        request.auth.token.email == 'admaarif3@gmail.com' &&
+        request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        isVerifiedBootstrapAdmin() ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function hasUserDoc() {
+      return exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function userDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isActiveEmployee() {
+      return isSignedIn() &&
+        hasUserDoc() &&
+        userDoc().role == 'employee' &&
+        userDoc().active == true;
+    }
+
+    function hasPerm(perm) {
+      return userDoc().permissions[perm] == true;
+    }
+
+    function isValidBranch(b) {
+      return b in ['Dammam', 'Qaseem', 'Tabuk', 'Riyadh'];
+    }
+
+    function isValidCategory(c) {
+      return c in ['Expired', 'Damaged', 'Near Expiry'];
+    }
+
+    // -------------------------------------------------------------------------
+    // Validation Blueprints
+    // -------------------------------------------------------------------------
+    function isValidPermissions(p) {
+      return p is map &&
+        p.keys().hasAll(['viewDashboard', 'createEntries', 'viewReports', 'exportExcel']) &&
+        p.keys().hasOnly(['viewDashboard', 'createEntries', 'viewReports', 'exportExcel']) &&
+        p.viewDashboard is bool &&
+        p.createEntries is bool &&
+        p.viewReports is bool &&
+        p.exportExcel is bool;
+    }
+
+    function isValidSuperAdminClaim(data) {
+      return data.keys().hasAll(['uid', 'email', 'claimedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'claimedAt']) &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+        data.uid == request.auth.uid &&
+        data.email is string && data.email.size() <= 120 &&
+        data.email == 'admaarif3@gmail.com' &&
+        data.claimedAt is timestamp;
+    }
+
+    function isValidAdminMarker(data, uid) {
+      return data.keys().hasAll(['uid', 'email', 'username', 'displayName', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'username', 'displayName', 'createdAt', 'updatedAt']) &&
+        data.uid == uid &&
+        data.email is string && data.email.size() <= 120 &&
+        data.email == 'admaarif3@gmail.com' &&
+        data.username is string && data.username.size() >= 3 && data.username.size() <= 40 &&
+        data.username.matches('^[a-zA-Z0-9._\\-]+$') &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUser(data, uid) {
+      return data.keys().hasAll([
+          'uid', 'username', 'authEmail', 'displayName', 'role', 'branch',
+          'active', 'passwordResetRequired', 'permissions', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'username', 'authEmail', 'displayName', 'role', 'branch',
+          'active', 'passwordResetRequired', 'permissions', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.uid == uid &&
+        data.username is string && data.username.size() >= 3 && data.username.size() <= 40 &&
+        data.username.matches('^[a-zA-Z0-9._\\-]+$') &&
+        data.authEmail is string && data.authEmail.size() >= 5 && data.authEmail.size() <= 120 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+        data.role in ['admin', 'employee'] &&
+        ((data.role == 'admin' && data.branch == 'All branches') ||
+         (data.role == 'employee' && isValidBranch(data.branch))) &&
+        data.active is bool &&
+        data.passwordResetRequired is bool &&
+        isValidPermissions(data.permissions) &&
+        data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDraft(data, draftId) {
+      return data.keys().hasAll([
+          'id', 'branch', 'category', 'productCode', 'productName', 'cost', 'pack',
+          'unit', 'ctn', 'loose', 'expiry', 'remarks', 'preparedBy', 'createdByUid',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'branch', 'category', 'productCode', 'productName', 'cost', 'pack',
+          'unit', 'ctn', 'loose', 'expiry', 'remarks', 'preparedBy', 'createdByUid',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.id == draftId &&
+        isValidBranch(data.branch) &&
+        isValidCategory(data.category) &&
+        data.productCode is string && data.productCode.size() >= 1 && data.productCode.size() <= 60 &&
+        data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 240 &&
+        data.cost is number && data.cost >= 0 &&
+        (data.pack == null || (data.pack is number && data.pack >= 0)) &&
+        data.unit is string && data.unit.size() <= 40 &&
+        data.ctn is number && data.ctn >= 0 &&
+        data.loose is number && data.loose >= 0 &&
+        data.expiry is string && data.expiry.size() >= 1 && data.expiry.size() <= 20 &&
+        data.remarks is string && data.remarks.size() <= 300 &&
+        data.preparedBy is string && data.preparedBy.size() <= 80 &&
+        data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidReport(data, reportId) {
+      return data.keys().hasAll([
+          'id', 'branch', 'preparedBy', 'submittedByUid', 'submittedAt',
+          'status', 'items', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'branch', 'preparedBy', 'submittedByUid', 'submittedAt',
+          'editedAt', 'status', 'items', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == reportId &&
+        isValidBranch(data.branch) &&
+        data.preparedBy is string && data.preparedBy.size() <= 80 &&
+        data.submittedByUid is string && data.submittedByUid.size() >= 1 && data.submittedByUid.size() <= 128 &&
+        data.submittedAt is string && data.submittedAt.size() >= 1 && data.submittedAt.size() <= 40 &&
+        (!('editedAt' in data) || (data.editedAt is string && data.editedAt.size() <= 40)) &&
+        data.status == 'Submitted' &&
+        data.items is list && data.items.size() >= 1 && data.items.size() <= 200 &&
+        data.items[0] is map &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidActivityLog(data, logId) {
+      return data.keys().hasAll([
+          'id', 'actorUid', 'actorUsername', 'actorRole', 'branch',
+          'action', 'target', 'details', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'actorUid', 'actorUsername', 'actorRole', 'branch',
+          'action', 'target', 'details', 'createdAt'
+        ]) &&
+        data.id == logId &&
+        data.actorUid is string && data.actorUid.size() >= 1 && data.actorUid.size() <= 128 &&
+        data.actorUsername is string && data.actorUsername.size() >= 1 && data.actorUsername.size() <= 40 &&
+        data.actorRole in ['admin', 'employee'] &&
+        data.branch is string && data.branch.size() >= 1 && data.branch.size() <= 40 &&
+        data.action is string && data.action.size() >= 1 && data.action.size() <= 60 &&
+        data.target is string && data.target.size() <= 120 &&
+        data.details is string && data.details.size() <= 300 &&
+        data.createdAt is timestamp;
+    }
+
+    // -------------------------------------------------------------------------
+    // Collections
+    // -------------------------------------------------------------------------
+
+    // Connection check document (authenticated only)
+    match /test/connection {
+      allow get: if isSignedIn();
+      allow list, write: if false;
+    }
+
+    // Singleton Super Admin claim lock (only one Super Admin can ever exist)
+    match /system/{docId} {
+      allow get: if isSignedIn() && isValidId(docId) && docId == 'superAdmin';
+      allow list: if false;
+      allow create: if isVerifiedBootstrapAdmin() &&
+        isValidId(docId) &&
+        docId == 'superAdmin' &&
+        isValidSuperAdminClaim(incoming()) &&
+        incoming().claimedAt == request.time &&
+        !exists(/databases/$(database)/documents/system/superAdmin) &&
+        existsAfter(/databases/$(database)/documents/admins/$(request.auth.uid));
+      allow update, delete: if false;
+    }
+
+    // Single Super Admin marker
+    match /admins/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && (isAdmin() || request.auth.uid == uid);
+      allow list: if false;
+      allow create: if isVerifiedBootstrapAdmin() &&
+        isValidId(uid) &&
+        request.auth.uid == uid &&
+        isValidAdminMarker(incoming(), uid) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        !exists(/databases/$(database)/documents/system/superAdmin) &&
+        existsAfter(/databases/$(database)/documents/system/superAdmin);
+      allow update: if isAdmin() &&
+        isValidId(uid) &&
+        request.auth.uid == uid &&
+        isValidAdminMarker(incoming(), uid) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['username', 'displayName', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // User Profiles & Permissions (PII-isolated; Admin manages employees)
+    match /users/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && (isAdmin() || request.auth.uid == uid);
+      allow list: if isAdmin();
+
+      allow create: if isSignedIn() &&
+        isValidId(uid) &&
+        isValidUser(incoming(), uid) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          // One-time Super Admin profile claim
+          (isVerifiedBootstrapAdmin() &&
+            request.auth.uid == uid &&
+            incoming().role == 'admin' &&
+            incoming().branch == 'All branches' &&
+            incoming().active == true &&
+            incoming().createdBy == uid &&
+            !exists(/databases/$(database)/documents/system/superAdmin) &&
+            existsAfter(/databases/$(database)/documents/system/superAdmin)) ||
+          // Super Admin creating an employee account (never a second admin)
+          (isAdmin() &&
+            incoming().role == 'employee' &&
+            incoming().createdBy == request.auth.uid)
+        );
+
+      allow update: if isSignedIn() &&
+        isValidId(uid) &&
+        isValidUser(incoming(), uid) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().updatedAt == request.time && (
+          // Admin managing employee or own admin profile (role is immutable)
+          (isAdmin() &&
+            incoming().role == existing().role &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'username', 'displayName', 'branch', 'active',
+              'passwordResetRequired', 'permissions', 'updatedAt'
+            ])) ||
+          // Employee clearing their own passwordResetRequired flag after Firebase Auth updatePassword
+          (isActiveEmployee() &&
+            request.auth.uid == uid &&
+            incoming().role == existing().role &&
+            incoming().branch == existing().branch &&
+            incoming().active == existing().active &&
+            incoming().permissions == existing().permissions &&
+            incoming().username == existing().username &&
+            incoming().authEmail == existing().authEmail &&
+            incoming().displayName == existing().displayName &&
+            incoming().passwordResetRequired == false &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['passwordResetRequired', 'updatedAt']))
+        );
+
+      allow delete: if isAdmin() && isValidId(uid) && uid != request.auth.uid;
+    }
+
+    // Branch Draft Items
+    match /drafts/{draftId} {
+      allow get: if isSignedIn() && isValidId(draftId) && (
+        isAdmin() ||
+        (isActiveEmployee() && existing().branch == userDoc().branch && hasPerm('createEntries'))
+      );
+      allow list: if isAdmin() ||
+        (isActiveEmployee() && existing().branch == userDoc().branch && hasPerm('createEntries'));
+
+      allow create: if isSignedIn() &&
+        isValidId(draftId) &&
+        isValidDraft(incoming(), draftId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        incoming().createdByUid == request.auth.uid && (
+          isAdmin() ||
+          (isActiveEmployee() && hasPerm('createEntries') && incoming().branch == userDoc().branch)
+        );
+
+      allow update: if isSignedIn() &&
+        isValidId(draftId) &&
+        isValidDraft(incoming(), draftId) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().branch == existing().branch &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (isActiveEmployee() &&
+            hasPerm('createEntries') &&
+            existing().branch == userDoc().branch &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['ctn', 'loose', 'expiry', 'remarks', 'updatedAt']))
+        );
+
+      allow delete: if isSignedIn() && isValidId(draftId) && (
+        isAdmin() ||
+        (isActiveEmployee() && hasPerm('createEntries') && existing().branch == userDoc().branch)
+      );
+    }
+
+    // Submitted Stock Control Reports (Terminal state locked for employees)
+    match /reports/{reportId} {
+      allow get: if isSignedIn() && isValidId(reportId) && (
+        isAdmin() ||
+        (isActiveEmployee() &&
+          existing().branch == userDoc().branch &&
+          (hasPerm('viewReports') || hasPerm('viewDashboard')))
+      );
+      allow list: if isAdmin() ||
+        (isActiveEmployee() &&
+          existing().branch == userDoc().branch &&
+          (hasPerm('viewReports') || hasPerm('viewDashboard')));
+
+      allow create: if isSignedIn() &&
+        isValidId(reportId) &&
+        isValidReport(incoming(), reportId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        incoming().submittedByUid == request.auth.uid && (
+          isAdmin() ||
+          (isActiveEmployee() && hasPerm('createEntries') && incoming().branch == userDoc().branch)
+        );
+
+      allow update: if isAdmin() &&
+        isValidId(reportId) &&
+        isValidReport(incoming(), reportId) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().submittedByUid == existing().submittedByUid &&
+        incoming().branch == existing().branch &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['items', 'editedAt', 'updatedAt']);
+
+      allow delete: if isAdmin() && isValidId(reportId);
+    }
+
+    // Immutable Employee & Admin Activity Audit Trail
+    match /activityLogs/{logId} {
+      allow get: if isAdmin() && isValidId(logId);
+      allow list: if isAdmin();
+      allow create: if isSignedIn() &&
+        isValidId(logId) &&
+        isValidActivityLog(incoming(), logId) &&
+        incoming().createdAt == request.time &&
+        incoming().actorUid == request.auth.uid && (
+          (isAdmin() && incoming().actorRole == 'admin') ||
+          (isActiveEmployee() &&
+            incoming().actorRole == 'employee' &&
+            incoming().branch == userDoc().branch)
+        );
+      allow update, delete: if false;
+    }
+  }
+}

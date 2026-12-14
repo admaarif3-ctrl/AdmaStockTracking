@@ -1,35 +1,52 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Calendar, CheckCircle2, Menu, RefreshCw, XCircle } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { onAuthStateChanged, User } from 'firebase/auth';
+import { Calendar, CheckCircle2, LogOut, Menu, ShieldAlert, XCircle } from 'lucide-react';
+import { auth } from './lib/firebase';
+import {
+  addDraftItem,
+  deleteSubmittedReport,
+  logActivity,
+  logoutSession,
+  mapAuthError,
+  removeDraftItem,
+  resolveOrClaimUserProfile,
+  signInSuperAdminWithGoogle,
+  signInWithUsernameOrEmail,
+  submitBranchReport,
+  subscribeActivityLogs,
+  subscribeDrafts,
+  subscribeEmployees,
+  subscribeReports,
+  updateDraftItem,
+  updateSubmittedReportItems,
+} from './services/erpFirestore';
+import { AdminActivityView } from './components/AdminActivityView';
+import { AdminEmployeesView } from './components/AdminEmployeesView';
+import { AdminSettingsView } from './components/AdminSettingsView';
+import { DashboardView } from './components/DashboardView';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { ErpSidebar } from './components/ErpSidebar';
+import { ExcelExportView } from './components/ExcelExportView';
+import { ForcePasswordModal } from './components/ForcePasswordModal';
 import { LiveWallpaper } from './components/LiveWallpaper';
 import { LoginView } from './components/LoginView';
-import { ErpSidebar } from './components/ErpSidebar';
-import { DashboardView } from './components/DashboardView';
 import { NewEntryView } from './components/NewEntryView';
-import { SubmittedReportsView } from './components/SubmittedReportsView';
 import { ProductMasterView } from './components/ProductMasterView';
-import { ExcelExportView } from './components/ExcelExportView';
+import { SubmittedReportsView } from './components/SubmittedReportsView';
 import {
+  ActivityLogEntry,
   Branch,
   DraftItem,
-  ErpDatabase,
   PageId,
   SubmittedReport,
-  UserSession,
+  UserProfile,
   WallpaperPreset,
 } from './types/erp';
 import {
-  authenticateUser,
-  deleteCloudRecord,
   formatMonthName,
   getReportMonth,
-  loadLocalDb,
-  loadSavedSession,
   loadWallpaperPref,
-  persistLocalDb,
-  putCloudRecord,
-  saveSession,
   saveWallpaperPref,
-  syncCloudDb,
   todayISO,
 } from './utils/erpStore';
 
@@ -39,22 +56,44 @@ interface ToastState {
   tone: 'success' | 'error';
 }
 
-export default function App() {
+function getAllowedPages(session: UserProfile | null): PageId[] {
+  if (!session) return [];
+  if (session.role === 'admin') {
+    return ['dashboard', 'entries', 'exports', 'products', 'employees', 'activity', 'settings'];
+  }
+  const pages: PageId[] = [];
+  if (session.permissions.viewDashboard) pages.push('dashboard');
+  if (session.permissions.createEntries) pages.push('newentry');
+  if (session.permissions.viewReports) pages.push('entries');
+  if (session.permissions.exportExcel) pages.push('exports');
+  return pages;
+}
+
+function ErpAppContent() {
   const [wallpaperPref, setWallpaperPref] = useState<{
     preset: WallpaperPreset;
     paused: boolean;
   }>(() => loadWallpaperPref());
 
-  const [session, setSession] = useState<UserSession | null>(() => loadSavedSession());
-  const [db, setDb] = useState<ErpDatabase>(() => loadLocalDb());
+  const [authReady, setAuthReady] = useState(false);
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [session, setSession] = useState<UserProfile | null>(null);
+  const [authNotice, setAuthNotice] = useState('');
+
+  const [drafts, setDrafts] = useState<Record<string, DraftItem>>({});
+  const [reports, setReports] = useState<Record<string, SubmittedReport>>({});
+  const [employees, setEmployees] = useState<UserProfile[]>([]);
+  const [activityLogs, setActivityLogs] = useState<ActivityLogEntry[]>([]);
+
   const [activePage, setActivePage] = useState<PageId>('dashboard');
   const [selectedMonth, setSelectedMonth] = useState<string>(() => todayISO().slice(0, 7));
   const [entriesBranchPreFilter, setEntriesBranchPreFilter] = useState<Branch | ''>('');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [syncing, setSyncing] = useState(false);
   const [toast, setToast] = useState<ToastState | null>(null);
 
-  // Keep <html> .dark class synchronized with Obsidian Aurora theme
+  const explicitLoginInProgressRef = useRef(false);
+
+  // Sync Tailwind dark mode class with Emerald / Obsidian preset
   useEffect(() => {
     const root = document.documentElement;
     if (wallpaperPref.preset === 'obsidian-aurora') {
@@ -70,79 +109,128 @@ export default function App() {
     setToast({ id, message, tone });
     setTimeout(() => {
       setToast((cur) => (cur?.id === id ? null : cur));
-    }, 3500);
+    }, 3800);
   }, []);
 
-  const refreshCloud = useCallback(async (showFeedback = false) => {
-    setSyncing(true);
-    const local = loadLocalDb();
-    const { db: merged, synced } = await syncCloudDb(local);
-    setDb(merged);
-    setSyncing(false);
-    if (showFeedback) {
-      notify(
-        synced
-          ? 'Synced latest branch reports with cloud database.'
-          : 'Loaded local storage (cloud sync unreachable).',
-        synced ? 'success' : 'error'
-      );
-    }
-  }, [notify]);
-
-  // Initial sync & periodic polling when logged in
+  // Firebase Auth Session Listener (Single Source of Truth)
   useEffect(() => {
-    if (!session) return;
-    void refreshCloud(false);
-
-    const interval = setInterval(() => {
-      const tag = document.activeElement?.tagName;
-      if (tag && ['INPUT', 'SELECT', 'TEXTAREA'].includes(tag)) return;
-      void refreshCloud(false);
-    }, 8000);
-
-    const onStorage = (e: StorageEvent) => {
-      if (e.key === 'adma_db_v2') {
-        setDb(loadLocalDb());
+    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+      if (!user) {
+        setFirebaseUser(null);
+        setSession(null);
+        setDrafts({});
+        setReports({});
+        setEmployees([]);
+        setActivityLogs([]);
+        setAuthReady(true);
+        return;
       }
-    };
-    window.addEventListener('storage', onStorage);
+
+      // Skip duplicate resolution while explicit login call is resolving
+      if (explicitLoginInProgressRef.current) {
+        return;
+      }
+
+      try {
+        const profile = await resolveOrClaimUserProfile(user);
+        setFirebaseUser(user);
+        setSession(profile);
+        setAuthNotice('');
+      } catch (err) {
+        setFirebaseUser(null);
+        setSession(null);
+        setAuthNotice(mapAuthError(err).message);
+      } finally {
+        setAuthReady(true);
+      }
+    });
+
+    return () => unsubscribe();
+  }, []);
+
+  // Scoped Firestore Real-Time Subscriptions
+  useEffect(() => {
+    if (!session || session.passwordResetRequired) return;
+
+    const unsubs: Array<() => void> = [];
+    unsubs.push(subscribeDrafts(session, setDrafts));
+    unsubs.push(subscribeReports(session, setReports));
+
+    if (session.role === 'admin') {
+      unsubs.push(subscribeEmployees(session, setEmployees));
+      unsubs.push(subscribeActivityLogs(session, setActivityLogs));
+    }
 
     return () => {
-      clearInterval(interval);
-      window.removeEventListener('storage', onStorage);
+      unsubs.forEach((u) => u());
     };
-  }, [session, refreshCloud]);
+  }, [session]);
 
-  const handleLogin = async (username: string, password: string): Promise<string | null> => {
-    const user = authenticateUser(username, password);
-    if (!user) return 'Incorrect login ID or password.';
-    setSession(user);
-    saveSession(user);
-    setActivePage('dashboard');
-    setEntriesBranchPreFilter('');
-    const local = loadLocalDb();
-    setDb(local);
-    const { db: merged } = await syncCloudDb(local);
-    setDb(merged);
-    return null;
+  const allowedPages = useMemo(() => getAllowedPages(session), [session]);
+
+  // Ensure activePage always stays within user's permitted pages
+  useEffect(() => {
+    if (!session || allowedPages.length === 0) return;
+    if (!allowedPages.includes(activePage)) {
+      setActivePage(allowedPages[0]);
+    }
+  }, [session, allowedPages, activePage]);
+
+  const handleLogin = async (usernameOrEmail: string, password: string) => {
+    setAuthNotice('');
+    explicitLoginInProgressRef.current = true;
+    try {
+      const profile = await signInWithUsernameOrEmail(usernameOrEmail, password);
+      setFirebaseUser(auth.currentUser);
+      setSession(profile);
+      setEntriesBranchPreFilter('');
+      const pages = getAllowedPages(profile);
+      setActivePage(pages[0] || 'dashboard');
+      await logActivity(profile, 'LOGIN', profile.username, `Signed in (${profile.branch})`);
+    } finally {
+      explicitLoginInProgressRef.current = false;
+      setAuthReady(true);
+    }
   };
 
-  const handleLogout = () => {
+  const handleGoogleLogin = async () => {
+    setAuthNotice('');
+    explicitLoginInProgressRef.current = true;
+    try {
+      const profile = await signInSuperAdminWithGoogle();
+      setFirebaseUser(auth.currentUser);
+      setSession(profile);
+      setEntriesBranchPreFilter('');
+      setActivePage('dashboard');
+      await logActivity(profile, 'LOGIN_GOOGLE', profile.username, 'Super Admin signed in with Google');
+    } finally {
+      explicitLoginInProgressRef.current = false;
+      setAuthReady(true);
+    }
+  };
+
+  const handleLogout = async () => {
+    const actor = session;
     setSession(null);
-    saveSession(null);
+    setFirebaseUser(null);
+    setDrafts({});
+    setReports({});
+    setEmployees([]);
+    setActivityLogs([]);
     setActivePage('dashboard');
     setEntriesBranchPreFilter('');
+    await logoutSession(actor);
   };
 
   const isAdmin = session?.role === 'admin';
 
-  // Scoped reports (all for admin, own branch for branch user)
+  // Scoped reports sorted newest-first
   const scopedAllReports = useMemo(() => {
     if (!session) return [];
-    return Object.values(db.reports)
+    return Object.values(reports)
       .filter((r) => isAdmin || r.branch === session.branch)
       .sort((a, b) => b.submittedAt.localeCompare(a.submittedAt));
-  }, [db.reports, session, isAdmin]);
+  }, [reports, session, isAdmin]);
 
   const availableMonths = useMemo(() => {
     const set = new Set<string>([
@@ -160,21 +248,14 @@ export default function App() {
 
   const myDraftItems = useMemo(() => {
     if (!session || isAdmin) return [];
-    return Object.values(db.drafts)
+    return Object.values(drafts)
       .filter((d) => d.branch === session.branch)
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-  }, [db.drafts, session, isAdmin]);
+  }, [drafts, session, isAdmin]);
 
   const handleAddDraft = (item: DraftItem) => {
-    setDb((prev) => {
-      const next: ErpDatabase = {
-        ...prev,
-        drafts: { ...prev.drafts, [item.id]: item },
-      };
-      persistLocalDb(next);
-      return next;
-    });
-    void putCloudRecord('drafts', item);
+    if (!session) return;
+    void addDraftItem(session, item).catch((err) => notify(mapAuthError(err).message, 'error'));
   };
 
   const handleUpdateDraft = (
@@ -182,61 +263,28 @@ export default function App() {
     field: 'ctn' | 'loose' | 'expiry' | 'remarks',
     value: string | number
   ) => {
-    let updated: DraftItem | null = null;
-    setDb((prev) => {
-      const target = prev.drafts[id];
-      if (!target || !session || target.branch !== session.branch) return prev;
-      updated = { ...target, [field]: value };
-      const next: ErpDatabase = {
-        ...prev,
-        drafts: { ...prev.drafts, [id]: updated },
-      };
-      persistLocalDb(next);
-      return next;
-    });
-    if (updated) void putCloudRecord('drafts', updated);
+    if (!session) return;
+    void updateDraftItem(id, field, value).catch((err) => notify(mapAuthError(err).message, 'error'));
   };
 
   const handleRemoveDraft = (id: string) => {
-    setDb((prev) => {
-      const drafts = { ...prev.drafts };
-      delete drafts[id];
-      const next: ErpDatabase = { ...prev, drafts };
-      persistLocalDb(next);
-      return next;
-    });
-    void deleteCloudRecord('drafts', id);
+    if (!session) return;
+    const item = drafts[id];
+    if (!item) return;
+    void removeDraftItem(session, item).catch((err) => notify(mapAuthError(err).message, 'error'));
   };
 
-  const handleSubmitReport = () => {
+  const handleSubmitReport = async () => {
     if (!session || isAdmin || myDraftItems.length === 0) return;
-
-    const newReport: SubmittedReport = {
-      id: `R${Date.now().toString(36).toUpperCase()}`,
-      branch: session.branch as Branch,
-      preparedBy: myDraftItems[0].preparedBy || session.username,
-      submittedAt: new Date().toISOString(),
-      status: 'Submitted',
-      items: myDraftItems.map(({ branch: _b, createdAt: _c, preparedBy: _p, ...rest }) => rest),
-    };
-
-    const draftIdsToRemove = myDraftItems.map((d) => d.id);
-
-    setDb((prev) => {
-      const nextDrafts = { ...prev.drafts };
-      draftIdsToRemove.forEach((id) => delete nextDrafts[id]);
-      const next: ErpDatabase = {
-        drafts: nextDrafts,
-        reports: { ...prev.reports, [newReport.id]: newReport },
-      };
-      persistLocalDb(next);
-      return next;
-    });
-
-    void putCloudRecord('reports', newReport);
-    draftIdsToRemove.forEach((id) => void deleteCloudRecord('drafts', id));
-    notify(`Report ${newReport.id} submitted and locked successfully.`, 'success');
-    setActivePage('entries');
+    try {
+      const reportId = await submitBranchReport(session, myDraftItems);
+      notify(`Report ${reportId} submitted and locked successfully.`, 'success');
+      if (session.permissions.viewReports) {
+        setActivePage('entries');
+      }
+    } catch (err) {
+      notify(mapAuthError(err).message, 'error');
+    }
   };
 
   const handleUpdateReportItem = (
@@ -245,60 +293,39 @@ export default function App() {
     field: 'ctn' | 'loose' | 'expiry' | 'remarks',
     value: string | number
   ) => {
-    if (!isAdmin) return;
-    let updatedReport: SubmittedReport | null = null;
-    setDb((prev) => {
-      const rep = prev.reports[reportId];
-      if (!rep) return prev;
-      updatedReport = {
-        ...rep,
-        editedAt: new Date().toISOString(),
-        items: rep.items.map((it) => (it.id === itemId ? { ...it, [field]: value } : it)),
-      };
-      const next: ErpDatabase = {
-        ...prev,
-        reports: { ...prev.reports, [reportId]: updatedReport },
-      };
-      persistLocalDb(next);
-      return next;
-    });
-    if (updatedReport) void putCloudRecord('reports', updatedReport);
+    if (!session || !isAdmin) return;
+    const rep = reports[reportId];
+    if (!rep) return;
+    const nextItems = rep.items.map((it) => (it.id === itemId ? { ...it, [field]: value } : it));
+    void updateSubmittedReportItems(session, rep, nextItems).catch((err) =>
+      notify(mapAuthError(err).message, 'error')
+    );
   };
 
   const handleRemoveReportItem = (reportId: string, itemId: string) => {
-    if (!isAdmin) return;
-    let updatedReport: SubmittedReport | null = null;
-    setDb((prev) => {
-      const rep = prev.reports[reportId];
-      if (!rep) return prev;
-      updatedReport = {
-        ...rep,
-        editedAt: new Date().toISOString(),
-        items: rep.items.filter((it) => it.id !== itemId),
-      };
-      const next: ErpDatabase = {
-        ...prev,
-        reports: { ...prev.reports, [reportId]: updatedReport },
-      };
-      persistLocalDb(next);
-      return next;
-    });
-    if (updatedReport) void putCloudRecord('reports', updatedReport);
+    if (!session || !isAdmin) return;
+    const rep = reports[reportId];
+    if (!rep) return;
+    const nextItems = rep.items.filter((it) => it.id !== itemId);
+    void updateSubmittedReportItems(
+      session,
+      rep,
+      nextItems,
+      `Removed line item from ${rep.branch} report ${rep.id}`
+    ).catch((err) => notify(mapAuthError(err).message, 'error'));
   };
 
   const handleDeleteReport = (reportId: string) => {
-    if (!isAdmin) return;
-    setDb((prev) => {
-      const nextReports = { ...prev.reports };
-      delete nextReports[reportId];
-      const next: ErpDatabase = { ...prev, reports: nextReports };
-      persistLocalDb(next);
-      return next;
-    });
-    void deleteCloudRecord('reports', reportId);
+    if (!session || !isAdmin) return;
+    const rep = reports[reportId];
+    if (!rep) return;
+    void deleteSubmittedReport(session, rep).catch((err) =>
+      notify(mapAuthError(err).message, 'error')
+    );
   };
 
   const navigateToPage = (page: PageId, branchFilter?: Branch) => {
+    if (!allowedPages.includes(page)) return;
     setEntriesBranchPreFilter(branchFilter || '');
     setActivePage(page);
   };
@@ -318,7 +345,7 @@ export default function App() {
       title: isAdmin ? 'Submitted Reports' : 'My Submitted Reports',
       subtitle: isAdmin
         ? 'Audit locked branch submissions, edit line items, or export official Excel sheets.'
-        : 'Review locked branch submissions and download Excel reports.',
+        : 'Review locked branch submissions and export quantity reports.',
     },
     products: {
       title: 'Product Master',
@@ -326,7 +353,21 @@ export default function App() {
     },
     exports: {
       title: 'Excel Reports',
-      subtitle: 'Generate branch-level and consolidated multi-branch Excel workbooks.',
+      subtitle: isAdmin
+        ? 'Generate branch-level and consolidated multi-branch Excel workbooks.'
+        : `Export quantity-only Excel worksheets for ${session?.branch} branch.`,
+    },
+    employees: {
+      title: 'Employees & Access Control',
+      subtitle: 'Create employee accounts, assign branch permissions, activate/deactivate users, and reset passwords.',
+    },
+    activity: {
+      title: 'Activity Audit Logs',
+      subtitle: 'Monitor sign-ins, draft entries, report submissions, and administrative actions.',
+    },
+    settings: {
+      title: 'Admin Settings',
+      subtitle: 'Manage your single Super Admin profile, password login, and security configuration.',
     },
   };
 
@@ -336,26 +377,45 @@ export default function App() {
     <div className="min-h-screen text-slate-900 dark:text-slate-100">
       <LiveWallpaper preset={wallpaperPref.preset} paused={wallpaperPref.paused} />
 
-      {!session ? (
+      {!authReady ? (
+        <div className="min-h-screen flex items-center justify-center p-6">
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md px-8 py-6 text-center shadow-lg">
+            <div className="mx-auto h-7 w-7 animate-spin rounded-full border-2 border-[#12312b] border-t-transparent dark:border-emerald-400 dark:border-t-transparent" />
+            <p className="mt-3 text-xs font-semibold text-slate-600 dark:text-slate-300">
+              Verifying secure ERP session...
+            </p>
+          </div>
+        </div>
+      ) : !session ? (
         <LoginView
           onLogin={handleLogin}
+          onGoogleLogin={handleGoogleLogin}
+          externalError={authNotice}
           preset={wallpaperPref.preset}
           onPresetChange={(preset) => setWallpaperPref((p) => ({ ...p, preset }))}
-          paused={wallpaperPref.paused}
-          onTogglePause={() => setWallpaperPref((p) => ({ ...p, paused: !p.paused }))}
         />
       ) : (
         <div className="min-h-screen">
+          {session.passwordResetRequired && firebaseUser && (
+            <ForcePasswordModal
+              firebaseUser={firebaseUser}
+              profile={session}
+              onCompleted={() => {
+                setSession((prev) => (prev ? { ...prev, passwordResetRequired: false } : prev));
+                notify('Password updated. Welcome to the ERP.', 'success');
+              }}
+              onLogout={() => void handleLogout()}
+            />
+          )}
+
           <ErpSidebar
             session={session}
             activePage={activePage}
             onSelectPage={(p) => navigateToPage(p)}
-            onLogout={handleLogout}
+            onLogout={() => void handleLogout()}
             draftCount={myDraftItems.length}
             preset={wallpaperPref.preset}
             onPresetChange={(preset) => setWallpaperPref((p) => ({ ...p, preset }))}
-            paused={wallpaperPref.paused}
-            onTogglePause={() => setWallpaperPref((p) => ({ ...p, paused: !p.paused }))}
             mobileOpen={mobileMenuOpen}
             onCloseMobile={() => setMobileMenuOpen(false)}
           />
@@ -376,7 +436,7 @@ export default function App() {
                   <div className="min-w-0">
                     <div className="text-xs font-semibold text-slate-500 dark:text-slate-400">
                       Adma Shamran Trading Co. ·{' '}
-                      {isAdmin ? 'Admin Console' : `${session.branch} Branch`}
+                      {isAdmin ? 'Super Admin Console' : `${session.branch} Branch`}
                     </div>
                     <h1 className="mt-0.5 text-2xl sm:text-3xl font-bold tracking-tight text-[#12312b] dark:text-emerald-100">
                       {pageMeta[activePage].title}
@@ -409,63 +469,100 @@ export default function App() {
 
                   <button
                     type="button"
-                    onClick={() => void refreshCloud(true)}
-                    disabled={syncing}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200/90 dark:border-slate-700 bg-white/90 dark:bg-slate-900/90 px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    onClick={() => void handleLogout()}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200/90 dark:border-slate-700 bg-white/90 dark:bg-slate-900/90 px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-red-300 hover:bg-red-50 hover:text-red-700 dark:hover:border-red-900 dark:hover:bg-red-950/50 dark:hover:text-red-300 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                   >
-                    <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
-                    {syncing ? 'Syncing...' : 'Sync Data'}
+                    <LogOut className="h-3.5 w-3.5" />
+                    Logout
                   </button>
                 </div>
               </header>
 
-              {/* Active Page View */}
-              {activePage === 'dashboard' && (
-                <DashboardView
-                  session={session}
-                  allReports={scopedAllReports}
-                  filteredReports={scopedMonthReports}
-                  availableMonths={availableMonths}
-                  selectedMonth={selectedMonth}
-                  onSelectMonth={setSelectedMonth}
-                  onNavigate={navigateToPage}
-                />
-              )}
+              {/* Guard when employee has zero feature permissions assigned */}
+              {allowedPages.length === 0 ? (
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white/92 dark:bg-slate-900/92 p-8 text-center max-w-lg mx-auto">
+                  <ShieldAlert className="mx-auto h-10 w-10 text-amber-600 dark:text-amber-400" />
+                  <h2 className="mt-3 text-base font-bold text-slate-900 dark:text-slate-100">
+                    No Features Permitted
+                  </h2>
+                  <p className="mt-1.5 text-xs text-slate-600 dark:text-slate-400">
+                    Your account is active, but the Super Admin has not enabled any module
+                    permissions for your profile yet.
+                  </p>
+                </div>
+              ) : (
+                <>
+                  {activePage === 'dashboard' && (isAdmin || session.permissions.viewDashboard) && (
+                    <DashboardView
+                      session={session}
+                      allReports={scopedAllReports}
+                      filteredReports={scopedMonthReports}
+                      availableMonths={availableMonths}
+                      selectedMonth={selectedMonth}
+                      onSelectMonth={setSelectedMonth}
+                      onNavigate={navigateToPage}
+                    />
+                  )}
 
-              {activePage === 'newentry' && !isAdmin && (
-                <NewEntryView
-                  session={session}
-                  draftItems={myDraftItems}
-                  onAddDraft={handleAddDraft}
-                  onUpdateDraft={handleUpdateDraft}
-                  onRemoveDraft={handleRemoveDraft}
-                  onSubmitReport={handleSubmitReport}
-                  onNotify={notify}
-                />
-              )}
+                  {activePage === 'newentry' && !isAdmin && session.permissions.createEntries && (
+                    <NewEntryView
+                      session={session}
+                      draftItems={myDraftItems}
+                      onAddDraft={handleAddDraft}
+                      onUpdateDraft={handleUpdateDraft}
+                      onRemoveDraft={handleRemoveDraft}
+                      onSubmitReport={() => void handleSubmitReport()}
+                      onNotify={notify}
+                    />
+                  )}
 
-              {activePage === 'entries' && (
-                <SubmittedReportsView
-                  key={entriesBranchPreFilter || 'all'}
-                  session={session}
-                  reports={scopedMonthReports}
-                  selectedMonth={selectedMonth}
-                  initialBranchFilter={entriesBranchPreFilter}
-                  onUpdateReportItem={handleUpdateReportItem}
-                  onRemoveReportItem={handleRemoveReportItem}
-                  onDeleteReport={handleDeleteReport}
-                  onNotify={notify}
-                />
-              )}
+                  {activePage === 'entries' && (isAdmin || session.permissions.viewReports) && (
+                    <SubmittedReportsView
+                      key={entriesBranchPreFilter || 'all'}
+                      session={session}
+                      reports={scopedMonthReports}
+                      selectedMonth={selectedMonth}
+                      initialBranchFilter={entriesBranchPreFilter}
+                      onUpdateReportItem={handleUpdateReportItem}
+                      onRemoveReportItem={handleRemoveReportItem}
+                      onDeleteReport={handleDeleteReport}
+                      onNotify={notify}
+                    />
+                  )}
 
-              {activePage === 'products' && isAdmin && <ProductMasterView />}
+                  {activePage === 'exports' && (isAdmin || session.permissions.exportExcel) && (
+                    <ExcelExportView
+                      session={session}
+                      reports={scopedMonthReports}
+                      selectedMonth={selectedMonth}
+                      onNotify={notify}
+                    />
+                  )}
 
-              {activePage === 'exports' && isAdmin && (
-                <ExcelExportView
-                  reports={scopedMonthReports}
-                  selectedMonth={selectedMonth}
-                  onNotify={notify}
-                />
+                  {activePage === 'products' && isAdmin && <ProductMasterView />}
+
+                  {activePage === 'employees' && isAdmin && (
+                    <AdminEmployeesView
+                      admin={session}
+                      employees={employees}
+                      onNotify={notify}
+                    />
+                  )}
+
+                  {activePage === 'activity' && isAdmin && (
+                    <AdminActivityView logs={activityLogs} />
+                  )}
+
+                  {activePage === 'settings' && isAdmin && (
+                    <AdminSettingsView
+                      admin={session}
+                      onProfileUpdated={(displayName) =>
+                        setSession((prev) => (prev ? { ...prev, displayName } : prev))
+                      }
+                      onNotify={notify}
+                    />
+                  )}
+                </>
               )}
             </main>
           </div>
@@ -491,5 +588,13 @@ export default function App() {
         </div>
       )}
     </div>
+  );
+}
+
+export default function App() {
+  return (
+    <ErrorBoundary>
+      <ErpAppContent />
+    </ErrorBoundary>
   );
 }
