@@ -31,7 +31,9 @@ import { ForcePasswordModal } from './components/ForcePasswordModal';
 import { LiveWallpaper } from './components/LiveWallpaper';
 import { LoginView } from './components/LoginView';
 import { NewEntryView } from './components/NewEntryView';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { ProductMasterView } from './components/ProductMasterView';
+import { PWAInstallButton } from './components/PWAInstallButton';
 import { SubmittedReportsView } from './components/SubmittedReportsView';
 import {
   ActivityLogEntry,
@@ -467,6 +469,8 @@ function ErpAppContent() {
                     </label>
                   )}
 
+                  <PWAInstallButton compact />
+
                   <button
                     type="button"
                     onClick={() => void handleLogout()}
@@ -587,6 +591,8 @@ function ErpAppContent() {
           <span>{toast.message}</span>
         </div>
       )}
+
+      <OfflineIndicator />
     </div>
   );
 }

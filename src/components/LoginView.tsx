@@ -4,6 +4,7 @@ import { ADMA_LOGO_GIF } from '../data/assets';
 import { FIREBASE_PROJECT_ID } from '../lib/firebase';
 import { mapAuthError } from '../services/erpFirestore';
 import { WallpaperPreset } from '../types/erp';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface LoginViewProps {
   onLogin: (usernameOrEmail: string, password: string) => Promise<void>;
@@ -182,6 +183,10 @@ export function LoginView({
         <p className="mt-4 text-center text-[11px] text-slate-500 dark:text-slate-400">
           Employee accounts are provisioned exclusively by the Super Admin.
         </p>
+
+        <div className="mt-3 empty:hidden">
+          <PWAInstallButton />
+        </div>
 
         <div className="mt-5 pt-4 border-t border-slate-200 dark:border-slate-800">
           <div className="grid grid-cols-2 gap-1 rounded-lg bg-slate-100 dark:bg-slate-800 p-1">
